@@ -15,14 +15,6 @@ on:
         default: false
         type: boolean
 
-  # 推送到 main 时用默认用户名构建
-  push:
-    branches: [main, master]
-    paths:
-      - 'Dockerfile'
-      - 'root/**'
-      - '.github/workflows/build.yml'
-
 permissions:
   contents: read
   packages: write
@@ -40,13 +32,8 @@ jobs:
         id: vars
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            USER_NAME="${{ inputs.username }}"
-            PUSH_LATEST="${{ inputs.push_latest }}"
-          else
-            USER_NAME="user"
-            PUSH_LATEST="true"
-          fi
+          USER_NAME="${{ inputs.username }}"
+          PUSH_LATEST="${{ inputs.push_latest }}"
 
           # 与 Linux useradd 的 NAME_REGEX 对齐，避免构建期才失败
           if ! printf '%s' "$USER_NAME" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
