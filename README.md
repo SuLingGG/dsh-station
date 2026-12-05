@@ -80,12 +80,18 @@ docker run -d --name dsh-station \
 
 | 端口 | 说明 |
 |---|---|
-| `3080` | dsh Web UI（容器内 socat 绑网卡地址，转发到 dsh 的 loopback） |
-| `3081` | dsh Web UI 备用入口（容器内 socat 绑 `0.0.0.0:3081`，同一目标） |
+| `3080` | dsh Web UI，容器内 socat 绑网卡地址转发到 dsh 的 `127.0.0.1:3080` |
+| `3081` | dsh Web UI 入口，容器内 socat 转发到 dsh 的 `3080` |
 | `3180` | Selkies 桌面，HTTPS |
 | `22` | sshd，宿主通常发布为 `2222` |
 | `9222` | Chrome 远程调试（CDP）。**只绑容器内 loopback，不对外发布** |
-| `3082` | dsh 内置 `dsh-pocket` 代理的回落端口（见「已知限制」），不对外发布 |
+| `3082` | dsh 内置 `dsh-pocket` 代理的回落端口，不对外发布（见下） |
+
+> **关于 3081**：dsh 自带一个 `dsh-pocket` 代理，默认端口同样是 3081。
+> 实测它的入口页在**不校验 token** 的情况下就直接下发登录 cookie（访问 `/` 得到 200 +
+> `dsh-auth` cookie，随后 `/api` 返回 101）。因此镜像里显式用 socat 占用 3081、
+> 把流量原样转发给 dsh 的 3080，从而保留 token 门禁（无 token 时返回 401）。
+> dsh-pocket 因端口被占用会回落到 3082，该端口不对外发布。
 
 ## 环境变量
 
@@ -111,6 +117,15 @@ DESKTOP_USER=alice docker compose build
 # 或
 docker build -t dsh-station:alice --build-arg DESKTOP_USER=alice .
 ```
+
+**浏览器口味**：默认 `CHROME_FLAVOR=chrome`（官方 Google Chrome，仅 amd64）。
+如果需要一个**不含专有二进制、可自由再分发**的镜像，改成 Chromium：
+
+```bash
+docker build -t dsh-station:chromium --build-arg CHROME_FLAVOR=chromium .
+```
+
+Chromium 来自 Debian 源，glibc 原生，也支持 arm64。
 
 GitHub Actions：仓库自带 [`.github/workflows/build.yml`](.github/workflows/build.yml)。
 
@@ -179,8 +194,8 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
 
 - **仅 amd64**：官方 Chrome 不发布 arm64 版本
 - Selkies 用自签证书，浏览器会提示不受信任
-- **dsh 自带 `dsh-pocket` 代理**：它默认想占用 3081，与 socat 冲突时回落到
-  `0.0.0.0:3082`。该端口不对外发布，但会出现在容器内监听列表里
+- **dsh 自带 `dsh-pocket` 代理**默认也用 3081，本镜像用 socat 占住该端口以保留
+  token 门禁，dsh-pocket 因此回落到 `0.0.0.0:3082`（不对外发布）
 - 单会话、单用户场景验证；未做并发压测
 - `0.0.0.0:3080` 无法实现（见上），对外 3080 的监听绑的是容器网卡地址
 
@@ -205,3 +220,22 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
         ├── svc-sshd/
         └── init-dsh-user/                 # 密码、zshrc、证书、用户名顺序
 ```
+
+## 许可
+
+本仓库（Dockerfile 与脚本）以 [MIT](LICENSE) 发布。
+
+构建出的**镜像**是多个组件的集合，各自适用其原许可：
+
+| 组件 | 许可 | 说明 |
+|---|---|---|
+| linuxserver/docker-webtop、docker-baseimage-selkies | GPL-3.0 | 基础镜像 |
+| Selkies | MPL-2.0 | 桌面串流服务 |
+| DeepSeek Harness (dsh) | MIT | 应用本体 |
+| zimfw、zimfw-theme-ys | MIT | shell 框架与主题 |
+| Debian 软件包（XFCE 等） | 各自许可 | 见容器内 `/usr/share/doc/*/copyright` |
+| **Google Chrome**（默认构建） | **专有** | 受 Google 服务条款约束，非开源软件 |
+
+**关于 Chrome**：默认构建从 Google 官方 apt 源安装 `google-chrome-stable`，
+镜像面向个人/自托管用途。若你要公开分发镜像、或需要不含专有二进制的构建，
+使用 `--build-arg CHROME_FLAVOR=chromium`。
