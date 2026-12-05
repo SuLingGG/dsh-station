@@ -27,9 +27,6 @@ permissions:
   contents: read
   packages: write
 
-env:
-  IMAGE: ghcr.io/${{ github.repository_owner }}/dsh-station
-
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -59,7 +56,14 @@ jobs:
 
           SHORT_SHA="$(printf '%s' "${GITHUB_SHA}" | cut -c1-7)"
 
+          # GHCR 的镜像路径必须全小写（tag 允许大写，repository 名不允许）。
+          # GitHub 用户名/组织名可能含大写（如 SuLingGG），这里统一转小写，
+          # 否则 buildx 会报 "repository name must be lowercase"。
+          OWNER_LC="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          IMAGE="ghcr.io/${OWNER_LC}/dsh-station"
+
           {
+            echo "image=${IMAGE}"
             echo "user_name=${USER_NAME}"
             echo "short_sha=${SHORT_SHA}"
             echo "tags<<EOF_TAGS"
@@ -69,6 +73,7 @@ jobs:
             echo "EOF_TAGS"
           } >> "$GITHUB_OUTPUT"
 
+          echo "镜像: ${IMAGE}"
           echo "用户名: ${USER_NAME}"
           echo "标签:"
           echo "  ${IMAGE}:${USER_NAME}"
