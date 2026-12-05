@@ -110,13 +110,25 @@ RUN set -eux; \
 RUN set -eux; \
     printf '%s\n' \
       '#!/bin/sh' \
-      '# Chrome 的命名空间沙箱需要能建 user/pid namespace。' \
-      '# 若容器被 Docker 默认 seccomp 拦着（未授予 CAP_SYS_ADMIN），unshare 会失败，' \
-      '# 此时才退化为 --no-sandbox；授予后则保留 Chrome 自身的沙箱。' \
-      'if unshare --user true 2>/dev/null; then' \
-      '  exec /opt/google/chrome/google-chrome "$@"' \
+      'set -eu' \
+      '# --- 远程调试（CDP）---' \
+      '# 默认在 loopback 开 9222，便于 agent 通过 CDP 驱动浏览器。' \
+      '# 关闭方式：CHROME_REMOTE_DEBUG_PORT=0' \
+      'PORT="${CHROME_REMOTE_DEBUG_PORT:-9222}"' \
+      'EXTRA=""' \
+      'if [ -n "$PORT" ] && [ "$PORT" != "0" ]; then' \
+      '  # 必须显式指定 user-data-dir：用默认 profile 时 Chrome 只会把 DevTools' \
+      '  # 绑到 [::1]（仅 IPv6 loopback），127.0.0.1 连不上，多数 CDP 客户端会失败。' \
+      '  # --no-first-run 是必需的：headed 模式下若走首次运行流程，Chrome 不会' \
+      '  # 启动 DevTools 服务（实测没有它时 9222 完全不监听）。' \
+      '  EXTRA="--remote-debugging-port=$PORT --user-data-dir=${CHROME_USER_DATA_DIR:-/config/.chrome-cdp} --no-first-run"' \
       'fi' \
-      'exec /opt/google/chrome/google-chrome --no-sandbox "$@"' \
+      '# --- 沙箱 ---' \
+      '# 容器有 CAP_SYS_ADMIN 时保留 Chrome 沙箱，否则退化为 --no-sandbox。' \
+      'if unshare --user true 2>/dev/null; then' \
+      '  exec /opt/google/chrome/google-chrome $EXTRA "$@"' \
+      'fi' \
+      'exec /opt/google/chrome/google-chrome --no-sandbox $EXTRA "$@"' \
       > /usr/local/bin/google-chrome; \
     chmod 0755 /usr/local/bin/google-chrome; \
     ln -sf /usr/local/bin/google-chrome /usr/local/bin/google-chrome-stable; \

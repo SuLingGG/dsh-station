@@ -14,22 +14,44 @@
 - **中文开箱可用**：`zh_CN.UTF-8` + Noto CJK，XFCE 界面即中文
 - **shell**：zsh + [zim](https://github.com/zimfw/zimfw)，主题 [zimfw-theme-ys](https://github.com/SuLingGG/zimfw-theme-ys)
 - **AI 调试工具**：`ripgrep` `fd` `lsof` `dig` `tmux` `sshpass` `sqlite3` `poppler-utils` `imagemagick` `neovim`
+- **CDP 开箱可用**：Chrome 默认在 `127.0.0.1:9222` 开远程调试，agent 可直接驱动浏览器
 - **用户名可定制**：构建期 `--build-arg DESKTOP_USER=<name>`
 
 ## 快速开始
 
+### 1. 准备配置
+
 ```bash
 cp .env.example .env     # 按需填写访问地址、密码、API Key
+```
+
+`.env` 里至少要填 `DSH_TRUSTED_HOSTS`（你的 IP 或域名），否则从别的机器访问时
+dsh 的 `/api` 会全部 403。
+
+### 2. 启动
+
+```bash
 docker compose up -d
 ```
 
-首次启动后，从日志里取 dsh 的登录链接：
+### 3. 取登录 token（**必做**）
+
+dsh 每次启动会生成一次性登录 token，只打印在容器日志里。**不取就直接打开会看到 401**。
 
 ```bash
 docker logs dsh-station 2>&1 | grep -o 'http[^ ]*token=[^ ]*'
 ```
 
-访问：
+输出形如：
+
+```
+http://192.168.1.10:3081/?token=AbCdEf123456...
+```
+
+直接浏览器打开这个链接即可（会写入 30 天有效的 cookie）。token 在容器生命周期内可重复使用，
+**重启容器会重新生成**，需要重新取一次。
+
+### 4. 访问
 
 | 入口 | 地址 |
 |---|---|
@@ -52,6 +74,8 @@ docker run -d --name dsh-station \
   ghcr.io/<owner>/dsh-station:<用户名>
 ```
 
+取 token 的方式相同：`docker logs dsh-station 2>&1 | grep -o 'http[^ ]*token=[^ ]*'`。
+
 ## 端口
 
 | 端口 | 说明 |
@@ -60,6 +84,8 @@ docker run -d --name dsh-station \
 | `3081` | dsh Web UI 备用入口（容器内 socat 绑 `0.0.0.0:3081`，同一目标） |
 | `3180` | Selkies 桌面，HTTPS |
 | `22` | sshd，宿主通常发布为 `2222` |
+| `9222` | Chrome 远程调试（CDP）。**只绑容器内 loopback，不对外发布** |
+| `3082` | dsh 内置 `dsh-pocket` 代理的回落端口（见「已知限制」），不对外发布 |
 
 ## 环境变量
 
@@ -73,6 +99,8 @@ docker run -d --name dsh-station \
 | `DEEPSEEK_API_KEY` | 空 | 模型 Key，也可进 UI 后再填 |
 | `PUID` / `PGID` | `911` / `1000` | 与基座 `abc` 一致，一般不要改 |
 | `DSH_PORT` / `DSH_PROXY_PORT` | `3080` / `3081` | 容器内端口 |
+| `CHROME_REMOTE_DEBUG_PORT` | `9222` | Chrome CDP 端口；设为 `0` 可关闭远程调试 |
+| `CHROME_USER_DATA_DIR` | `/config/.chrome-cdp` | Chrome profile 目录，启用 CDP 时必填（见下） |
 
 ## 构建
 
@@ -86,9 +114,13 @@ docker build -t dsh-station:alice --build-arg DESKTOP_USER=alice .
 
 GitHub Actions：仓库自带 [`.github/workflows/build.yml`](.github/workflows/build.yml)。
 
+- **仅手动触发**（`workflow_dispatch`），推代码不会自动构建
 - 手动触发时可填 `username`，构建结果推送到 `ghcr.io/<owner>/dsh-station:<username>`
-- 推送到 `main` 时以默认用户名 `user` 构建
 - 需要 `packages: write` 权限（workflow 内已声明）
+
+> GHCR 的镜像路径必须全小写。若 GitHub 用户名含大写（如 `SuLingGG`），workflow 里
+> 已对 owner 做 `tr '[:upper:]' '[:lower:]'` 转换，否则 buildx 会报
+> `repository name must be lowercase`。
 
 首次推送后到仓库 **Packages** 页面把镜像可见性设为 `Private`（GHCR 新建包默认继承，
 但建议确认一次）。
@@ -117,6 +149,27 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
 **X11 而非 Wayland。** 无 GPU 时两条路径都没有零拷贝，而 Wayland 合成器本身要吃 CPU，
 与软件编码抢核；且 `xdotool`/`xclip` 等自动化工具是 X11 原生。
 
+**Chrome 默认开 CDP，且必须配 `--user-data-dir`。** 实测同一个 Chrome 158：
+
+| 配置 | DevTools 绑定 | `curl 127.0.0.1:9222` |
+|---|---|---|
+| 不传 `--user-data-dir` | `ws://[::1]:9222`（仅 IPv6 loopback） | 失败 |
+| 显式指定 | `ws://127.0.0.1:9222` | 200 |
+
+所以包装脚本在启用 CDP 时会强制带上 `--user-data-dir`，否则多数默认走
+`127.0.0.1` 的 CDP 客户端连不上。
+
+还实测到一条：**headed 模式必须同时加 `--no-first-run`**。不加时 Chrome 会走首次
+运行流程，DevTools 服务根本不启动（9222 完全不监听），即使 profile 目录是全新的：
+
+| 参数组合（headed，全新 profile） | 9222 |
+|---|---|
+| 只给 `--remote-debugging-port` | 不监听 |
+| `+ --user-data-dir` | 不监听 |
+| `+ --no-first-run` | **监听，HTTP 200** |
+
+三条缺一不可，所以 wrapper 里全部预置好了。
+
 **Chrome 需要 `seccomp=unconfined`。** 容器无 `CAP_SYS_ADMIN`，Docker 默认 seccomp
 禁止创建 user/pid namespace，Chrome 沙箱会直接 FATAL。放开后 Chrome 能保留自己的沙箱，
 比 `--no-sandbox` 更安全。镜像内的 `google-chrome` 包装脚本会自动探测：沙箱可用则不加
@@ -126,6 +179,8 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
 
 - **仅 amd64**：官方 Chrome 不发布 arm64 版本
 - Selkies 用自签证书，浏览器会提示不受信任
+- **dsh 自带 `dsh-pocket` 代理**：它默认想占用 3081，与 socat 冲突时回落到
+  `0.0.0.0:3082`。该端口不对外发布，但会出现在容器内监听列表里
 - 单会话、单用户场景验证；未做并发压测
 - `0.0.0.0:3080` 无法实现（见上），对外 3080 的监听绑的是容器网卡地址
 
