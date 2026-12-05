@@ -1,0 +1,5 @@
+# 容器 ENV 里的 LANG 不会传给 sshd 登录会话（sshd 不继承，且我们关了 PAM），
+# 所以 zsh 在任何形态下（登录/交互/非交互）都从这里补上中文环境。
+export LANG="${LANG:-zh_CN.UTF-8}"
+export LC_ALL="${LC_ALL:-zh_CN.UTF-8}"
+export LANGUAGE="${LANGUAGE:-zh_CN:zh}"

@@ -1,0 +1,49 @@
+#!/usr/bin/with-contenv bash
+set -eu
+
+# 构建期通过 --build-arg DESKTOP_USER 指定，运行期可用同名环境变量覆盖
+: "${DESKTOP_USER:=user}"
+
+# 这个 oneshot 依赖 init-adduser，所以基座 abc 的 uid/gid 已被 PUID/PGID 重映射过。
+# 这里把 ${DESKTOP_USER} 重新对齐到 abc 的实际值，保证「同一身份两个名字」的等价关系
+# 在任何 PUID/PGID 下都成立，而不是只在我们预设的 911/1000 下成立。
+ABC_UID="$(id -u abc)"
+ABC_GID="$(id -g abc)"
+usermod -o -u "${ABC_UID}" -g "${ABC_GID}" "${DESKTOP_USER}"
+
+# 让 uid 911 的显示名变成 ${DESKTOP_USER}（见同目录 reorder-passwd.sh 的说明）。
+# 必须放在上面 usermod 之后，因为 usermod 会重写 /etc/passwd。
+/etc/s6-overlay/s6-rc.d/init-dsh-user/reorder-passwd.sh
+
+# 密码：镜像内不含明文，运行期由环境变量给出
+: "${ROOT_PASSWORD:=123456}"
+: "${DESKTOP_USER_PASSWORD:=123456}"
+echo "root:${ROOT_PASSWORD}"    | chpasswd
+echo "${DESKTOP_USER}:${DESKTOP_USER_PASSWORD}" | chpasswd
+
+# ssh 主机密钥（首次生成后落在镜像层/容器层）
+ssh-keygen -A >/dev/null 2>&1 || true
+mkdir -p /run/sshd && chmod 0755 /run/sshd
+
+# zsh 配置仅首次写入，之后保留用户改动
+if [ ! -f /root/.zshrc ]; then
+  install -m 0644 -o root -g root /defaults/zsh/zshrc /root/.zshrc
+fi
+mkdir -p /config
+if [ ! -f /config/.zshrc ]; then
+  install -m 0644 -o "${DESKTOP_USER}" -g abc /defaults/zsh/zshrc /config/.zshrc
+fi
+
+# Selkies 的 HTTPS 证书：基座若未生成则补一张自签
+if [ ! -s /config/ssl/cert.pem ] || [ ! -s /config/ssl/cert.key ]; then
+  mkdir -p /config/ssl
+  openssl req -x509 -nodes -newkey rsa:2048 -days 3650 \
+    -keyout /config/ssl/cert.key -out /config/ssl/cert.pem \
+    -subj "/CN=dsh-station" >/dev/null 2>&1
+  chown -R "${DESKTOP_USER}":abc /config/ssl
+  chmod 600 /config/ssl/cert.key
+fi
+
+# dsh 数据目录
+mkdir -p /config/.dsh
+chown "${DESKTOP_USER}":abc /config/.dsh

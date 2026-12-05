@@ -1,0 +1,152 @@
+# dsh-station
+
+[DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的一体化桌面镜像：
+**Debian + XFCE + Selkies + 官方 Chrome + dsh**。
+
+一个容器同时提供两个浏览器入口——dsh 的 Web UI，和可被人直接操作（也让 agent 操作）
+的 Linux 桌面，适合「人盯着 agent 干活、必要时接手」的场景。
+
+## 特性
+
+- **dsh Web UI**：`3080` / `3081`，浏览器直接用
+- **Selkies 远程桌面**：`3180`（HTTPS），X11 + XFCE，自带官方 Google Chrome
+- **SSH**：`2222`，root 与桌面用户均可登录
+- **中文开箱可用**：`zh_CN.UTF-8` + Noto CJK，XFCE 界面即中文
+- **shell**：zsh + [zim](https://github.com/zimfw/zimfw)，主题 [zimfw-theme-ys](https://github.com/SuLingGG/zimfw-theme-ys)
+- **AI 调试工具**：`ripgrep` `fd` `lsof` `dig` `tmux` `sshpass` `sqlite3` `poppler-utils` `imagemagick` `neovim`
+- **用户名可定制**：构建期 `--build-arg DESKTOP_USER=<name>`
+
+## 快速开始
+
+```bash
+cp .env.example .env     # 按需填写访问地址、密码、API Key
+docker compose up -d
+```
+
+首次启动后，从日志里取 dsh 的登录链接：
+
+```bash
+docker logs dsh-station 2>&1 | grep -o 'http[^ ]*token=[^ ]*'
+```
+
+访问：
+
+| 入口 | 地址 |
+|---|---|
+| dsh Web UI | `http://<host>:3080/?token=<token>` 或 `http://<host>:3081/?token=<token>` |
+| 桌面 | `https://<host>:3180`（自签证书，首次需接受例外） |
+| SSH | `ssh -p 2222 <user>@<host>` |
+
+不用 compose 的话：
+
+```bash
+docker run -d --name dsh-station \
+  --shm-size=1gb --ulimit core=0 \
+  --security-opt seccomp=unconfined \
+  -p 3080:3080 -p 3081:3081 -p 3180:3180 -p 2222:22 \
+  -e DSH_TRUSTED_HOSTS=<你的IP或域名> \
+  -e DSH_PUBLIC_URL=http://<你的IP>:3081 \
+  -e ROOT_PASSWORD=123456 \
+  -e DESKTOP_USER_PASSWORD=123456 \
+  -v dsh-config:/config \
+  ghcr.io/<owner>/dsh-station:<用户名>
+```
+
+## 端口
+
+| 端口 | 说明 |
+|---|---|
+| `3080` | dsh Web UI（容器内 socat 绑网卡地址，转发到 dsh 的 loopback） |
+| `3081` | dsh Web UI 备用入口（容器内 socat 绑 `0.0.0.0:3081`，同一目标） |
+| `3180` | Selkies 桌面，HTTPS |
+| `22` | sshd，宿主通常发布为 `2222` |
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `DSH_TRUSTED_HOSTS` | `127.0.0.1` | dsh `/api` 的 Host 白名单。**从别的机器访问必须填实际 IP 或域名**，否则接口全 403 |
+| `DSH_PUBLIC_URL` | `http://127.0.0.1:3081` | 仅影响 dsh 打印的登录链接，不授予信任 |
+| `ROOT_PASSWORD` | `123456` | root 密码，容器启动时写入 |
+| `DESKTOP_USER_PASSWORD` | `123456` | 桌面用户密码 |
+| `DESKTOP_USER` | `user` | 桌面用户名（仅构建期生效） |
+| `DEEPSEEK_API_KEY` | 空 | 模型 Key，也可进 UI 后再填 |
+| `PUID` / `PGID` | `911` / `1000` | 与基座 `abc` 一致，一般不要改 |
+| `DSH_PORT` / `DSH_PROXY_PORT` | `3080` / `3081` | 容器内端口 |
+
+## 构建
+
+本地构建，自定义用户名：
+
+```bash
+DESKTOP_USER=alice docker compose build
+# 或
+docker build -t dsh-station:alice --build-arg DESKTOP_USER=alice .
+```
+
+GitHub Actions：仓库自带 [`.github/workflows/build.yml`](.github/workflows/build.yml)。
+
+- 手动触发时可填 `username`，构建结果推送到 `ghcr.io/<owner>/dsh-station:<username>`
+- 推送到 `main` 时以默认用户名 `user` 构建
+- 需要 `packages: write` 权限（workflow 内已声明）
+
+首次推送后到仓库 **Packages** 页面把镜像可见性设为 `Private`（GHCR 新建包默认继承，
+但建议确认一次）。
+
+```bash
+gh workflow run build.yml -f username=alice -f push_latest=false
+gh run watch
+```
+
+## 设计要点
+
+**基座选 `linuxserver/webtop:debian-xfce`。** 它已经等于 Debian + XFCE + Selkies；
+`baseimage-selkies` 本身**不含 XFCE 桌面**（只有 `xfce4-terminal` 和 openbox/labwc），
+自己拼是重复劳动。
+
+**用户模型：`abc` 与桌面用户共用 uid 911。** 基座的桌面会话固定以 `abc` 运行，
+所以新建用户复用同一 uid，文件属主天然一致，无需改动任何上游脚本。
+为了让 `whoami` 显示自定义用户名，启动时调整 `/etc/passwd` 中两条目的顺序
+（`getpwuid` 返回第一个匹配项）。
+
+**dsh 只在 loopback 监听，外部经 socat 转发。** 好处是桌面里打开
+`http://127.0.0.1:3080` 天然是安全上下文，且 Host 栅栏默认放行 loopback。
+Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat 转发进程；
+`0.0.0.0:3080` 与 `127.0.0.1:3080` 在 Linux 上无法共存，故 3080 的转发绑具体网卡地址。
+
+**X11 而非 Wayland。** 无 GPU 时两条路径都没有零拷贝，而 Wayland 合成器本身要吃 CPU，
+与软件编码抢核；且 `xdotool`/`xclip` 等自动化工具是 X11 原生。
+
+**Chrome 需要 `seccomp=unconfined`。** 容器无 `CAP_SYS_ADMIN`，Docker 默认 seccomp
+禁止创建 user/pid namespace，Chrome 沙箱会直接 FATAL。放开后 Chrome 能保留自己的沙箱，
+比 `--no-sandbox` 更安全。镜像内的 `google-chrome` 包装脚本会自动探测：沙箱可用则不加
+`--no-sandbox`，不可用才退化。
+
+## 已知限制
+
+- **仅 amd64**：官方 Chrome 不发布 arm64 版本
+- Selkies 用自签证书，浏览器会提示不受信任
+- 单会话、单用户场景验证；未做并发压测
+- `0.0.0.0:3080` 无法实现（见上），对外 3080 的监听绑的是容器网卡地址
+
+## 目录结构
+
+```
+.
+├── Dockerfile
+├── docker-compose.yml
+├── .env.example
+└── root/                                  # 按镜像内绝对路径组织，整体 COPY 到 /
+    ├── etc/apt/sources.list               # bfsu 镜像源
+    ├── etc/ssh/sshd_config.d/00-dsh.conf
+    ├── etc/zsh/zshenv                     # SSH 会话的 locale
+    ├── etc/profile.d/00-locale.sh
+    ├── defaults/zim/zimrc                 # zim 模块（含 ys 主题）
+    ├── defaults/zsh/zshrc
+    └── etc/s6-overlay/s6-rc.d/
+        ├── svc-dsh/                       # dsh web
+        ├── svc-dsh-proxy/                 # 0.0.0.0:3081 -> loopback
+        ├── svc-dsh-proxy-nic/             # <网卡>:3080 -> loopback
+        ├── svc-sshd/
+        └── init-dsh-user/                 # 密码、zshrc、证书、用户名顺序
+```

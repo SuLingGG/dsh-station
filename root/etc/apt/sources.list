@@ -1,0 +1,6 @@
+# 由镜像显式覆盖为 bfsu 镜像
+# baseimage-debian 使用的是经典 sources.list 格式（非 deb822）
+deb https://mirrors.bfsu.edu.cn/debian trixie main contrib non-free non-free-firmware
+deb https://mirrors.bfsu.edu.cn/debian trixie-updates main contrib non-free non-free-firmware
+deb https://mirrors.bfsu.edu.cn/debian trixie-backports main contrib non-free non-free-firmware
+deb https://mirrors.bfsu.edu.cn/debian-security trixie-security main contrib non-free non-free-firmware

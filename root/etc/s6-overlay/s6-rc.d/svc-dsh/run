@@ -1,0 +1,27 @@
+#!/usr/bin/with-contenv bash
+# dsh 只监听容器内的 loopback：
+#   - 外部访问统一走 svc-dsh-proxy 的 3081
+#   - 桌面里的 Chrome 可以直接用 http://127.0.0.1:3080（loopback 天然是安全上下文，
+#     而且 Host 栅栏默认放行 loopback，不用额外配置）
+ARGS=(--no-open --host 127.0.0.1 --port "${DSH_PORT:-3080}")
+
+# 外部经代理进来时 Host 是宿主地址，必须显式加入信任列表。
+# 注意：本版本 dsh 不读 DSH_TRUSTED_HOSTS 环境变量，只能用 --trusted-host 标志。
+for h in ${DSH_TRUSTED_HOSTS:-}; do
+  ARGS+=(--trusted-host "${h}")
+done
+
+# --public-url 只改「打印出来的 URL」，不授予任何信任。
+if [ -n "${DSH_PUBLIC_URL:-}" ]; then
+  ARGS+=(--public-url "${DSH_PUBLIC_URL}")
+fi
+
+echo "──────────────────────────────────────────────────────────"
+echo " dsh: 监听 127.0.0.1:${DSH_PORT:-3080}（仅容器内）"
+echo "      外部经 svc-dsh-proxy 转发到 0.0.0.0:${DSH_PROXY_PORT:-3081}"
+echo " 登录链接: docker logs ${HOSTNAME} 2>&1 | grep -o 'http[^ ]*token=[^ ]*'"
+echo " desktop-user: ${DESKTOP_USER:-user}"
+echo " trusted-host: ${DSH_TRUSTED_HOSTS:-<none>}"
+echo "──────────────────────────────────────────────────────────"
+
+exec s6-setuidgid "${DESKTOP_USER:-user}" dsh web "${ARGS[@]}"

@@ -1,0 +1,8 @@
+#!/usr/bin/with-contenv bash
+# dsh 绑在 127.0.0.1，Docker 的端口发布够不着 loopback，
+# 所以这里起一个纯 TCP 转发，把 0.0.0.0:3081 转到 dsh。
+# 纯 TCP 转发意味着 WebSocket 升级、Keep-Alive 全都原样透传。
+LISTEN_PORT="${DSH_PROXY_PORT:-3081}"
+TARGET_PORT="${DSH_PORT:-3080}"
+exec socat "TCP-LISTEN:${LISTEN_PORT},fork,reuseaddr,keepalive" \
+           "TCP:127.0.0.1:${TARGET_PORT},keepalive"
