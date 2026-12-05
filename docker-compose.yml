@@ -6,6 +6,8 @@ services:
       args:
         # 本地构建可覆盖：DESKTOP_USER=alice docker compose build
         DESKTOP_USER: "${DESKTOP_USER:-user}"
+        # chrome（默认，官方 Google Chrome）或 chromium（无专有二进制，可自由再分发）
+        CHROME_FLAVOR: "${CHROME_FLAVOR:-chrome}"
     image: dsh-selkies:local
     container_name: dsh-station
     # 容器主机名（桌面面板与 shell 里显示 <user>@dsh-station）
@@ -16,8 +18,8 @@ services:
     shm_size: 1gb
 
     ports:
-      - "3080:3080"   # dsh web（容器内由 svc-dsh-proxy-nic 绑网卡地址转发到 dsh 的 loopback）
-      - "3081:3081"   # dsh web 备用入口（容器内 svc-dsh-proxy 监听 0.0.0.0:3081）
+      - "3080:3080"   # dsh web（容器内 socat 绑网卡地址，转发到 dsh 的 127.0.0.1:3080）
+      - "3081:3081"   # dsh web（容器内 socat 监听 0.0.0.0:3081，转发到 dsh 的 3080）
       - "3180:3180"   # Selkies 桌面（HTTPS，自签证书）
       - "2222:22"     # sshd（容器内 22，宿主 2222）
       # 不发布 3000：Selkies 的明文 http 端口。WebCodecs 只在安全上下文可用，

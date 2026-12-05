@@ -18,7 +18,7 @@ fi
 
 echo "──────────────────────────────────────────────────────────"
 echo " dsh: 监听 127.0.0.1:${DSH_PORT:-3080}（仅容器内）"
-echo "      外部经 svc-dsh-proxy 转发到 0.0.0.0:${DSH_PROXY_PORT:-3081}"
+echo "      外部经 socat 转发：0.0.0.0:${DSH_PROXY_PORT:-3081} -> 本机 ${DSH_PORT:-3080}"
 echo " 登录链接: docker logs ${HOSTNAME} 2>&1 | grep -o 'http[^ ]*token=[^ ]*'"
 echo " desktop-user: ${DESKTOP_USER:-user}"
 echo " trusted-host: ${DSH_TRUSTED_HOSTS:-<none>}"

@@ -84,16 +84,24 @@ RUN set -eux; \
     node --version
 
 # ---------------------------------------------------------------------------
-# 4) 官方 Chrome（替换被裁掉的 chromium）
-#    只发布 amd64；arm64 需改用 chromium。
+# 4) 浏览器
+#    CHROME_FLAVOR=chrome   → 官方 Google Chrome（默认，仅 amd64）
+#    CHROME_FLAVOR=chromium → Debian 源里的 Chromium（glibc，无需专有二进制，
+#                             适合想要完全可再分发的镜像；也支持 arm64）
 # ---------------------------------------------------------------------------
+ARG CHROME_FLAVOR=chrome
 RUN set -eux; \
-    curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
-        | gpg --dearmor > /usr/share/keyrings/google-chrome.gpg; \
-    echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
-        > /etc/apt/sources.list.d/google-chrome.list; \
-    apt-get update; \
-    apt-get install -y --no-install-recommends google-chrome-stable; \
+    if [ "${CHROME_FLAVOR}" = "chromium" ]; then \
+      apt-get update; \
+      apt-get install -y --no-install-recommends chromium chromium-l10n; \
+    else \
+      curl -fsSL https://dl.google.com/linux/linux_signing_key.pub \
+          | gpg --dearmor > /usr/share/keyrings/google-chrome.gpg; \
+      echo "deb [arch=amd64 signed-by=/usr/share/keyrings/google-chrome.gpg] https://dl.google.com/linux/chrome/deb/ stable main" \
+          > /etc/apt/sources.list.d/google-chrome.list; \
+      apt-get update; \
+      apt-get install -y --no-install-recommends google-chrome-stable; \
+    fi; \
     apt-get clean; \
     rm -rf /var/lib/apt/lists/*
 
@@ -103,7 +111,8 @@ RUN set -eux; \
 #     命名空间沙箱无法创建，直接启动会 FATAL：
 #       Failed to move to new namespace ... errno = Operation not permitted
 #       Zygote process exited prematurely with exit code 82
-#     容器场景统一关闭沙箱。两处都要改，否则点图标仍然无反应：
+#     容器场景统一关闭沙箱。此外还统一了浏览器入口与 CDP 参数，原因见下。
+#     两处都要改，否则点图标仍然无反应：
 #       - /usr/local/bin/google-chrome   → 终端里 `google-chrome` 走这里（PATH 优先）
 #       - *.desktop 的 Exec=             → XFCE 菜单/图标按绝对路径调用，不吃 PATH
 # ---------------------------------------------------------------------------
@@ -111,36 +120,40 @@ RUN set -eux; \
     printf '%s\n' \
       '#!/bin/sh' \
       'set -eu' \
+      '# 统一的浏览器入口，兼容 Chrome 与 Chromium 两种构建口味。' \
+      'BROWSER=""' \
+      'for b in /opt/google/chrome/google-chrome /usr/bin/chromium /usr/bin/chromium-browser; do' \
+      '  if [ -x "$b" ]; then BROWSER="$b"; break; fi' \
+      'done' \
+      'if [ -z "$BROWSER" ]; then echo "dsh-browser: 未找到 chrome/chromium" >&2; exit 1; fi' \
+      '' \
       '# --- 远程调试（CDP）---' \
-      '# 默认在 loopback 开 9222，便于 agent 通过 CDP 驱动浏览器。' \
-      '# 关闭方式：CHROME_REMOTE_DEBUG_PORT=0' \
       'PORT="${CHROME_REMOTE_DEBUG_PORT:-9222}"' \
       'EXTRA=""' \
       'if [ -n "$PORT" ] && [ "$PORT" != "0" ]; then' \
-      '  # 必须显式指定 user-data-dir：用默认 profile 时 Chrome 只会把 DevTools' \
-      '  # 绑到 [::1]（仅 IPv6 loopback），127.0.0.1 连不上，多数 CDP 客户端会失败。' \
-      '  # --no-first-run 是必需的：headed 模式下若走首次运行流程，Chrome 不会' \
-      '  # 启动 DevTools 服务（实测没有它时 9222 完全不监听）。' \
       '  EXTRA="--remote-debugging-port=$PORT --user-data-dir=${CHROME_USER_DATA_DIR:-/config/.chrome-cdp} --no-first-run"' \
       'fi' \
+      '' \
       '# --- 沙箱 ---' \
-      '# 容器有 CAP_SYS_ADMIN 时保留 Chrome 沙箱，否则退化为 --no-sandbox。' \
       'if unshare --user true 2>/dev/null; then' \
-      '  exec /opt/google/chrome/google-chrome $EXTRA "$@"' \
+      '  exec "$BROWSER" $EXTRA "$@"' \
       'fi' \
-      'exec /opt/google/chrome/google-chrome --no-sandbox $EXTRA "$@"' \
-      > /usr/local/bin/google-chrome; \
-    chmod 0755 /usr/local/bin/google-chrome; \
-    ln -sf /usr/local/bin/google-chrome /usr/local/bin/google-chrome-stable; \
+      'exec "$BROWSER" --no-sandbox $EXTRA "$@"' \
+      > /usr/local/bin/dsh-browser; \
+    chmod 0755 /usr/local/bin/dsh-browser; \
+    for n in google-chrome google-chrome-stable chromium chromium-browser; do \
+      ln -sf /usr/local/bin/dsh-browser "/usr/local/bin/$n"; \
+    done; \
     for f in /usr/share/applications/google-chrome.desktop \
-             /usr/share/applications/com.google.Chrome.desktop; do \
+             /usr/share/applications/com.google.Chrome.desktop \
+             /usr/share/applications/chromium.desktop; do \
       if [ -f "$f" ]; then \
-        sed -i 's|^Exec=/usr/bin/google-chrome-stable|Exec=/usr/local/bin/google-chrome|' "$f"; \
+        sed -i -E 's#^Exec=/usr/bin/(google-chrome-stable|google-chrome|chromium|chromium-browser)#Exec=/usr/local/bin/dsh-browser#' "$f"; \
       fi; \
     done; \
     echo '--- 校验 ---'; \
-    head -3 /usr/local/bin/google-chrome; \
-    grep -h '^Exec=' /usr/share/applications/*hrome*.desktop
+    ls -l /usr/local/bin/dsh-browser; \
+    grep -h '^Exec=' /usr/share/applications/*.desktop 2>/dev/null | grep -i 'dsh-browser' || true
 
 # ---------------------------------------------------------------------------
 # 5) dsh + pnpm
@@ -164,12 +177,12 @@ RUN set -eux; \
 COPY root/ /
 
 ENV ZIM_HOME=/opt/zim
+# zim 要从 GitHub 克隆模块，网络抖动会让 init 失败（实测遇到过
+# zsh-syntax-highlighting clone 不到），所以这里重试最多 4 次。
 RUN set -eux; \
     git clone --depth=1 https://github.com/zimfw/zimfw.git "${ZIM_HOME}"; \
     rm -rf "${ZIM_HOME}/.git"; \
     cp /defaults/zim/zimrc "${ZIM_HOME}/zimrc"; \
-    # zim 要从 GitHub 克隆模块，网络抖动会让 init 失败（实测遇到过 \
-    # zsh-syntax-highlighting clone 不到）。这里重试最多 4 次。 \
     ok=0; \
     for i in 1 2 3 4; do \
       if ZIM_CONFIG_FILE="${ZIM_HOME}/zimrc" zsh -c '. "${ZIM_HOME}/zimfw.zsh" init'; then ok=1; break; fi; \
