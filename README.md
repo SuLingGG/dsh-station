@@ -8,13 +8,14 @@
 
 ## 特性
 
-- **dsh Web UI**：`3080` / `3081`，浏览器直接用
+- **dsh Web UI**：`3080`；`3081` 供插件 `dsh-pocket` 使用（可选）
 - **Selkies 远程桌面**：`3180`（HTTPS），X11 + XFCE，自带官方 Google Chrome
 - **SSH**：`2222`，root 与桌面用户均可登录
 - **中文开箱可用**：`zh_CN.UTF-8` + Noto CJK，XFCE 界面即中文
 - **shell**：zsh + [zim](https://github.com/zimfw/zimfw)，主题 [zimfw-theme-ys](https://github.com/SuLingGG/zimfw-theme-ys)
 - **AI 调试工具**：`ripgrep` `fd` `lsof` `dig` `tmux` `sshpass` `sqlite3` `poppler-utils` `imagemagick` `neovim`
-- **CDP 开箱可用**：Chrome 默认在 `127.0.0.1:9222` 开远程调试，agent 可直接驱动浏览器
+- **CDP 默认开启**：包装脚本 `dsh-browser` 自动注入 `--remote-debugging-port=9222`，
+  浏览器一启动即可被 agent 驱动（`CHROME_REMOTE_DEBUG_PORT=0` 关闭）
 - **用户名可定制**：构建期 `--build-arg DESKTOP_USER=<name>`
 
 ## 快速开始
@@ -45,7 +46,7 @@ docker logs dsh-station 2>&1 | grep -o 'http[^ ]*token=[^ ]*'
 输出形如：
 
 ```
-http://192.168.1.10:3081/?token=AbCdEf123456...
+http://192.168.1.10:3080/?token=AbCdEf123456...
 ```
 
 直接浏览器打开这个链接即可（会写入 30 天有效的 cookie）。token 在容器生命周期内可重复使用，
@@ -55,7 +56,7 @@ http://192.168.1.10:3081/?token=AbCdEf123456...
 
 | 入口 | 地址 |
 |---|---|
-| dsh Web UI | `http://<host>:3080/?token=<token>` 或 `http://<host>:3081/?token=<token>` |
+| dsh Web UI | `http://<host>:3080/?token=<token>` |
 | 桌面 | `https://<host>:3180`（自签证书，首次需接受例外） |
 | SSH | `ssh -p 2222 <user>@<host>` |
 
@@ -65,9 +66,9 @@ http://192.168.1.10:3081/?token=AbCdEf123456...
 docker run -d --name dsh-station \
   --shm-size=1gb --ulimit core=0 \
   --security-opt seccomp=unconfined \
-  -p 3080:3080 -p 3081:3081 -p 3180:3180 -p 2222:22 \
+  -p 3080:3080 -p 3180:3180 -p 2222:22 \
   -e DSH_TRUSTED_HOSTS=<你的IP或域名> \
-  -e DSH_PUBLIC_URL=http://<你的IP>:3081 \
+  -e DSH_PUBLIC_URL=http://<你的IP>:3080 \
   -e ROOT_PASSWORD=123456 \
   -e DESKTOP_USER_PASSWORD=123456 \
   -v dsh-config:/config \
@@ -81,17 +82,16 @@ docker run -d --name dsh-station \
 | 端口 | 说明 |
 |---|---|
 | `3080` | dsh Web UI，容器内 socat 绑网卡地址转发到 dsh 的 `127.0.0.1:3080` |
-| `3081` | dsh Web UI 入口，容器内 socat 转发到 dsh 的 `3080` |
+| `3081` | 供插件 `dsh-pocket` 调用（可选；未安装该插件时端口空闲） |
 | `3180` | Selkies 桌面，HTTPS |
 | `22` | sshd，宿主通常发布为 `2222` |
 | `9222` | Chrome 远程调试（CDP）。**只绑容器内 loopback，不对外发布** |
-| `3082` | dsh 内置 `dsh-pocket` 代理的回落端口，不对外发布（见下） |
 
-> **关于 3081**：dsh 自带一个 `dsh-pocket` 代理，默认端口同样是 3081。
-> 实测它的入口页在**不校验 token** 的情况下就直接下发登录 cookie（访问 `/` 得到 200 +
-> `dsh-auth` cookie，随后 `/api` 返回 101）。因此镜像里显式用 socat 占用 3081、
-> 把流量原样转发给 dsh 的 3080，从而保留 token 门禁（无 token 时返回 401）。
-> dsh-pocket 因端口被占用会回落到 3082，该端口不对外发布。
+> **关于 3081**：该端口预留给 dsh-pocket 插件。dsh-pocket 不是默认安装的组件，本镜像也**不**占用该端口——没装插件时 3081
+> 就是空闲的（连接会被拒绝）。需要远程入口时自行安装该插件，它会监听 3081。
+> 插件装在 `/config/.dsh/dsh-pocket`，随 `/config` 一起持久化，升级镜像不会丢。
+>
+> 映射保留 `3081:3081` 只是为了让插件装好后立即可用，无需重建镜像。
 
 ## 数据目录
 
@@ -106,7 +106,7 @@ docker run -d --name dsh-station \
 
 ### 关于浏览器 profile 目录
 
-默认开启 CDP 时，浏览器**必须**使用一个独立的 user-data-dir：
+本镜像默认就开 CDP，因此浏览器**必须**使用一个独立的 user-data-dir：
 
 - 用默认 profile 时 DevTools 只会绑 `[::1]`（IPv6 loopback），`127.0.0.1` 连不上；
 - 缺少 `--no-first-run` 时 headed 模式根本不启动 DevTools。
@@ -133,13 +133,13 @@ curl -s http://127.0.0.1:9222/json/version     # 容器内
 | 变量 | 默认 | 说明 |
 |---|---|---|
 | `DSH_TRUSTED_HOSTS` | `127.0.0.1` | dsh `/api` 的 Host 白名单。**从别的机器访问必须填实际 IP 或域名**，否则接口全 403 |
-| `DSH_PUBLIC_URL` | `http://127.0.0.1:3081` | 仅影响 dsh 打印的登录链接，不授予信任 |
+| `DSH_PUBLIC_URL` | `http://127.0.0.1:3080` | 仅影响 dsh 打印的登录链接，不授予信任 |
 | `ROOT_PASSWORD` | `123456` | root 密码，容器启动时写入 |
 | `DESKTOP_USER_PASSWORD` | `123456` | 桌面用户密码 |
 | `DESKTOP_USER` | `user` | 桌面用户名（仅构建期生效） |
 | `DEEPSEEK_API_KEY` | 空 | 模型 Key，也可进 UI 后再填 |
 | `PUID` / `PGID` | `911` / `1000` | 与基座 `abc` 一致，一般不要改 |
-| `DSH_PORT` / `DSH_PROXY_PORT` | `3080` / `3081` | 容器内端口 |
+| `DSH_PORT` | `3080` | dsh 监听端口（loopback） |
 | `CHROME_REMOTE_DEBUG_PORT` | `9222` | Chrome CDP 端口；设为 `0` 可关闭远程调试 |
 | `CHROME_USER_DATA_DIR` | `/config/.chrome-cdp` | Chrome profile 目录，启用 CDP 时必填（见下） |
 
@@ -193,13 +193,17 @@ gh run watch
 
 **dsh 只在 loopback 监听，外部经 socat 转发。** 好处是桌面里打开
 `http://127.0.0.1:3080` 天然是安全上下文，且 Host 栅栏默认放行 loopback。
-Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat 转发进程；
+Docker 的端口发布够不到 loopback，所以 3080 有一个 socat 转发进程；
 `0.0.0.0:3080` 与 `127.0.0.1:3080` 在 Linux 上无法共存，故 3080 的转发绑具体网卡地址。
 
 **X11 而非 Wayland。** 无 GPU 时两条路径都没有零拷贝，而 Wayland 合成器本身要吃 CPU，
 与软件编码抢核；且 `xdotool`/`xclip` 等自动化工具是 X11 原生。
 
-**Chrome 默认开 CDP，且必须配 `--user-data-dir`。** 实测同一个 Chrome 158：
+**本镜像默认开 CDP；上游 Chrome 不会。** 官方 Chrome/Chromium 不传
+`--remote-debugging-port` 时完全不开 DevTools，本镜像靠 /usr/local/bin/dsh-browser
+包装脚本注入该参数，所以桌面图标和终端启动都会自动带 CDP。
+
+另外，开 CDP 时必须配 `--user-data-dir`。实测同一个 Chrome 158：
 
 | 配置 | DevTools 绑定 | `curl 127.0.0.1:9222` |
 |---|---|---|
@@ -229,8 +233,7 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
 
 - **仅 amd64**：官方 Chrome 不发布 arm64 版本
 - Selkies 用自签证书，浏览器会提示不受信任
-- **dsh 自带 `dsh-pocket` 代理**默认也用 3081，本镜像用 socat 占住该端口以保留
-  token 门禁，dsh-pocket 因此回落到 `0.0.0.0:3082`（不对外发布）
+- `3081` 默认空闲：它预留给可选的 `dsh-pocket` 插件，装了之后才会监听
 - 单会话、单用户场景验证；未做并发压测
 - `0.0.0.0:3080` 无法实现（见上），对外 3080 的监听绑的是容器网卡地址
 
@@ -250,7 +253,6 @@ Docker 的端口发布够不到 loopback，所以 3080/3081 各有一个 socat �
     ├── defaults/zsh/zshrc
     └── etc/s6-overlay/s6-rc.d/
         ├── svc-dsh/                       # dsh web
-        ├── svc-dsh-proxy/                 # 0.0.0.0:3081 -> loopback
         ├── svc-dsh-proxy-nic/             # <网卡>:3080 -> loopback
         ├── svc-sshd/
         └── init-dsh-user/                 # 密码、zshrc、证书、用户名顺序

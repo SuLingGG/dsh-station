@@ -19,7 +19,7 @@ services:
 
     ports:
       - "3080:3080"   # dsh web（容器内 socat 绑网卡地址，转发到 dsh 的 127.0.0.1:3080）
-      - "3081:3081"   # dsh web（容器内 socat 监听 0.0.0.0:3081，转发到 dsh 的 3080）
+      - "3081:3081"   # 供插件 dsh-pocket 调用（可选）
       - "3180:3180"   # Selkies 桌面（HTTPS，自签证书）
       - "2222:22"     # sshd（容器内 22，宿主 2222）
       # 不发布 3000：Selkies 的明文 http 端口。WebCodecs 只在安全上下文可用，
@@ -38,7 +38,7 @@ services:
       DSH_TRUSTED_HOSTS: "${DSH_TRUSTED_HOSTS:-127.0.0.1}"
       # 只影响 dsh 打印的登录 URL（不授予信任）。
       # 不设具体地址时用 loopback，logs 里的链接对远端不可点，需在 .env 覆盖。
-      DSH_PUBLIC_URL: "${DSH_PUBLIC_URL:-http://127.0.0.1:3081}"
+      DSH_PUBLIC_URL: "${DSH_PUBLIC_URL:-http://127.0.0.1:3080}"
 
       # 密码由容器启动时的 init-dsh-user 写入，镜像内不含明文
       ROOT_PASSWORD: "${ROOT_PASSWORD:-123456}"

@@ -205,7 +205,6 @@ RUN set -eux; \
     chown "${DESKTOP_USER}":abc /config; \
     chmod +x \
       /etc/s6-overlay/s6-rc.d/svc-dsh/run \
-      /etc/s6-overlay/s6-rc.d/svc-dsh-proxy/run \
       /etc/s6-overlay/s6-rc.d/svc-dsh-proxy-nic/run \
       /etc/s6-overlay/s6-rc.d/svc-sshd/run \
       /etc/s6-overlay/s6-rc.d/init-dsh-user/run \
