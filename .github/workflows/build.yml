@@ -9,6 +9,14 @@ on:
         required: true
         default: 'user'
         type: string
+      chrome_flavor:
+        description: '浏览器（chrome = 官方 Google Chrome 仅 amd64；chromium = 无专有二进制）'
+        required: true
+        default: 'chrome'
+        type: choice
+        options:
+          - chrome
+          - chromium
       push_latest:
         description: '同时打 latest 标签'
         required: false
@@ -34,6 +42,12 @@ jobs:
           set -euo pipefail
           USER_NAME="${{ inputs.username }}"
           PUSH_LATEST="${{ inputs.push_latest }}"
+          CHROME_FLAVOR="${{ inputs.chrome_flavor }}"
+
+          case "$CHROME_FLAVOR" in
+            chrome|chromium) ;;
+            *) echo "::error::chrome_flavor 只接受 chrome 或 chromium，收到 '$CHROME_FLAVOR'"; exit 1 ;;
+          esac
 
           # 与 Linux useradd 的 NAME_REGEX 对齐，避免构建期才失败
           if ! printf '%s' "$USER_NAME" | grep -Eq '^[a-z_][a-z0-9_-]{0,31}$'; then
@@ -52,20 +66,34 @@ jobs:
           {
             echo "image=${IMAGE}"
             echo "user_name=${USER_NAME}"
+            echo "chrome_flavor=${CHROME_FLAVOR}"
             echo "short_sha=${SHORT_SHA}"
             echo "tags<<EOF_TAGS"
-            echo "${IMAGE}:${USER_NAME}"
-            echo "${IMAGE}:${USER_NAME}-${SHORT_SHA}"
-            if [ "$PUSH_LATEST" = "true" ]; then echo "${IMAGE}:latest"; fi
+            # chrome 是默认口味，沿用原有的简洁标签；
+            # chromium 加后缀，避免把 chrome 的镜像覆盖掉。
+            if [ "$CHROME_FLAVOR" = "chrome" ]; then
+              echo "${IMAGE}:${USER_NAME}"
+              echo "${IMAGE}:${USER_NAME}-${SHORT_SHA}"
+              if [ "$PUSH_LATEST" = "true" ]; then echo "${IMAGE}:latest"; fi
+            else
+              echo "${IMAGE}:${USER_NAME}-${CHROME_FLAVOR}"
+              echo "${IMAGE}:${USER_NAME}-${CHROME_FLAVOR}-${SHORT_SHA}"
+            fi
             echo "EOF_TAGS"
           } >> "$GITHUB_OUTPUT"
 
           echo "镜像: ${IMAGE}"
           echo "用户名: ${USER_NAME}"
+          echo "浏览器: ${CHROME_FLAVOR}"
           echo "标签:"
-          echo "  ${IMAGE}:${USER_NAME}"
-          echo "  ${IMAGE}:${USER_NAME}-${SHORT_SHA}"
-          [ "$PUSH_LATEST" = "true" ] && echo "  ${IMAGE}:latest"
+          if [ "$CHROME_FLAVOR" = "chrome" ]; then
+            echo "  ${IMAGE}:${USER_NAME}"
+            echo "  ${IMAGE}:${USER_NAME}-${SHORT_SHA}"
+            [ "$PUSH_LATEST" = "true" ] && echo "  ${IMAGE}:latest"
+          else
+            echo "  ${IMAGE}:${USER_NAME}-${CHROME_FLAVOR}"
+            echo "  ${IMAGE}:${USER_NAME}-${CHROME_FLAVOR}-${SHORT_SHA}"
+          fi
           true
 
       - name: Free disk space
@@ -99,6 +127,7 @@ jobs:
           push: true
           build-args: |
             DESKTOP_USER=${{ steps.vars.outputs.user_name }}
+            CHROME_FLAVOR=${{ steps.vars.outputs.chrome_flavor }}
           tags: ${{ steps.vars.outputs.tags }}
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
@@ -114,6 +143,7 @@ jobs:
           {
             echo "### 构建结果"
             echo ""
+            echo "- 浏览器：\`${{ steps.vars.outputs.chrome_flavor }}\`"
             echo "- 桌面用户名：\`${{ steps.vars.outputs.user_name }}\`"
             echo "- 提交：\`${{ github.sha }}\`"
             echo "- 标签："

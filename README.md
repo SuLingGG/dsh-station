@@ -93,6 +93,41 @@ docker run -d --name dsh-station \
 > 把流量原样转发给 dsh 的 3080，从而保留 token 门禁（无 token 时返回 401）。
 > dsh-pocket 因端口被占用会回落到 3082，该端口不对外发布。
 
+## 数据目录
+
+容器内所有持久化数据都在 `/config`（对应宿主机 compose 里的 `./config`）：
+
+| 路径 | 内容 | 说明 |
+|---|---|---|
+| `/config/.dsh` | dsh 配置、会话、`.credentials.yaml` | 登录凭据是 600 权限 |
+| `/config/.chrome-cdp` | **浏览器 CDP profile** | 默认 CDP 调试专用，见下 |
+| `/config/.config` | XFCE / 各应用配置 | |
+| `/config/.zshrc` | shell 配置 | 首次启动写入，之后保留你的修改 |
+
+### 关于浏览器 profile 目录
+
+默认开启 CDP 时，浏览器**必须**使用一个独立的 user-data-dir：
+
+- 用默认 profile 时 DevTools 只会绑 `[::1]`（IPv6 loopback），`127.0.0.1` 连不上；
+- 缺少 `--no-first-run` 时 headed 模式根本不启动 DevTools。
+
+所以镜像里固定的参数是：
+
+```
+--remote-debugging-port=${CHROME_REMOTE_DEBUG_PORT:-9222}
+--user-data-dir=${CHROME_USER_DATA_DIR:-/config/.chrome-cdp}
+--no-first-run
+```
+
+profile 目录默认落在 `/config/.chrome-cdp`，因此**随 `/config` 一起持久化**——
+浏览器登录状态、扩展、书签重启后都还在。改路径用 `CHROME_USER_DATA_DIR`；
+若要单独挂载它，注意宿主目录必须与容器内桌面用户属主一致（`911:1000`）。
+
+```bash
+# 只看 CDP 相关信息
+curl -s http://127.0.0.1:9222/json/version     # 容器内
+```
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
