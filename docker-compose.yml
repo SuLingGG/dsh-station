@@ -1,0 +1,70 @@
+services:
+  dsh-station:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # 本地构建可覆盖：DESKTOP_USER=alice docker compose build
+        DESKTOP_USER: "${DESKTOP_USER:-user}"
+        # chrome（默认，官方 Google Chrome）或 chromium（无专有二进制，可自由再分发）
+        CHROME_FLAVOR: "${CHROME_FLAVOR:-chrome}"
+    # 想让 compose 直接用 GHCR 镜像：在 .env 设 DSH_IMAGE=ghcr.io/sulinggg/dsh-station:user
+    image: "${DSH_IMAGE:-dsh-selkies:local}"
+    container_name: dsh-station
+    # 容器主机名（桌面面板与 shell 里显示 <user>@dsh-station）
+    hostname: dsh-station
+    restart: unless-stopped
+
+    # Chrome + Selkies 都需要，基座建议 1g
+    shm_size: 1gb
+
+    ports:
+      - "3080:3080"   # dsh web（容器内 socat 绑网卡地址，转发到 dsh 的 127.0.0.1:3080）
+      - "3081:3081"   # 供插件 dsh-pocket 调用（可选）
+      - "3180:3180"   # Selkies 桌面（HTTPS，自签证书）
+      - "2222:22"     # sshd（容器内 22，宿主 2222）
+      # 不发布 3000：Selkies 的明文 http 端口。WebCodecs 只在安全上下文可用，
+      # 明文打开必然黑屏/报错。
+
+    environment:
+      # 必须与基座 abc 的实际值一致：uid 911 / gid 1000。
+      # 改这两个值会让 abc 被重映射，桌面用户会在 init 里重新对齐，但属主会短暂错位。
+      PUID: "911"
+      PGID: "1000"
+      TZ: "Asia/Shanghai"
+
+      # dsh 的 Host 栅栏：不列进来，UI 能打开但 /api 全 403。
+      # loopback 本来就默认放行，所以默认值写 127.0.0.1 不会泄露任何具体地址；
+      # 需要从别的机器访问时，在 .env 里加：DSH_TRUSTED_HOSTS=你的IP或域名
+      DSH_TRUSTED_HOSTS: "${DSH_TRUSTED_HOSTS:-127.0.0.1}"
+      # 只影响 dsh 打印的登录 URL（不授予信任）。
+      # 不设具体地址时用 loopback，logs 里的链接对远端不可点，需在 .env 覆盖。
+      DSH_PUBLIC_URL: "${DSH_PUBLIC_URL:-http://127.0.0.1:3080}"
+
+      # 密码由容器启动时的 init-dsh-user 写入，镜像内不含明文
+      ROOT_PASSWORD: "${ROOT_PASSWORD:-123456}"
+      # 桌面用户（默认 user，镜像构建期由 DESKTOP_USER 决定）
+      DESKTOP_USER_PASSWORD: "${DESKTOP_USER_PASSWORD:-123456}"
+
+      # 关掉基座默认开启的 dind，避免把宿主内核权限交给 agent
+      START_DOCKER: "false"
+      # 锁 X11：无 GPU 机器上 Wayland 合成器只会和软件编码抢 CPU
+      PIXELFLUX_WAYLAND: "false"
+
+      # 运行期注入，不要写进镜像
+      DEEPSEEK_API_KEY: "${DEEPSEEK_API_KEY:-}"
+
+    volumes:
+      - ./config:/config
+
+    # Chrome 崩溃时会在工作目录（/config）留下 core 文件，单个可达数十 MB，
+    # 而 /config 是持久化卷，容易被慢慢撑爆。容器里不需要 core dump，直接关掉。
+    ulimits:
+      core: 0
+
+    # Docker 默认 seccomp 会禁止未持有 CAP_SYS_ADMIN 的进程建 user/pid namespace，
+    # 导致 Chrome 沙箱起不来（Failed to move to new namespace / Zygote exit 82）。
+    # 放开后 Chrome 能保留自己的沙箱，比 --no-sandbox 更安全。
+    # 实测：仅这一项即可让沙箱工作，不需要 cap_add SYS_ADMIN，也不需要改 LXC。
+    security_opt:
+      - seccomp=unconfined

@@ -1,0 +1,8 @@
+# zim 模块清单（构建期据此生成 /opt/zim/init.zsh）
+# 注意：主题模块目录名必须叫 ys，否则 zim 匹配不到 ys.zsh-theme，
+# 所以这里必须带 -n ys。
+# 基座默认的提示符模块（zmodule asciiship）已在此处移除。
+zmodule zsh-users/zsh-completions
+zmodule zsh-users/zsh-autosuggestions
+zmodule zsh-users/zsh-syntax-highlighting
+zmodule SuLingGG/zimfw-theme-ys -n ys

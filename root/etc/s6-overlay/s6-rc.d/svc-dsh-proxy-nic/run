@@ -1,0 +1,13 @@
+#!/usr/bin/with-contenv bash
+# 让 dsh 在「容器网卡地址」上也可见（供 docker 端口发布使用）。
+#
+# 注意：这里不能绑 0.0.0.0 —— 通配地址与 svc-dsh 占用的 127.0.0.1:3080 冲突，
+# Linux 会直接报 Address already in use。绑具体网卡地址才可与 loopback 并存。
+PORT="${DSH_PORT:-3080}"
+BIND_IP="$(hostname -i 2>/dev/null | awk '{print $1}')"
+if [ -z "${BIND_IP}" ]; then
+  BIND_IP="$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") print $(i+1)}')"
+fi
+echo "svc-dsh-proxy-nic: ${BIND_IP}:${PORT} -> 127.0.0.1:${PORT}"
+exec socat "TCP-LISTEN:${PORT},bind=${BIND_IP},fork,reuseaddr,keepalive" \
+           "TCP:127.0.0.1:${PORT},keepalive"

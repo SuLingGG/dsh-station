@@ -1,0 +1,33 @@
+# ---------------------------------------------------------------------------
+# Zim 框架：构建期已预生成到 /opt/zim（只读共享，root 与桌面用户通用）
+# 不保留 zim 官方的「init.zsh 过期就重新生成」分支，因为：
+#   1) 运行期 /config 可能是空卷，重新生成需要联网
+#   2) /opt/zim 只读共享，多用户并发写会打架
+# 主题 ys 的提示符来自 /opt/zim/modules/ys/ys.zsh-theme
+# ---------------------------------------------------------------------------
+ZIM_HOME=/opt/zim
+if [ -f "${ZIM_HOME}/init.zsh" ]; then
+  source "${ZIM_HOME}/init.zsh"
+fi
+
+# Alias
+alias en='export LANG=C'
+alias zh='export LANG="zh_CN.UTF-8"'
+alias gst='git status'
+alias gcl='git clone'
+alias gc1='git clone --depth=1'
+alias ...='cd ../..'
+alias ....='cd ../../..'
+alias .....='cd ../../../..'
+
+# Editor
+export EDITOR="nvim"
+
+# Disable zle_bracketed_paste
+unset zle_bracketed_paste
+
+# Disable file exists tip
+setopt clobber
+
+# Disable output end of %
+unsetopt prompt_cr prompt_sp

@@ -1,0 +1,5 @@
+#!/usr/bin/with-contenv bash
+# 主机密钥与 /run/sshd 由 init-dsh-user 准备好
+mkdir -p /run/sshd
+chmod 0755 /run/sshd
+exec /usr/sbin/sshd -D -e -f /etc/ssh/sshd_config
